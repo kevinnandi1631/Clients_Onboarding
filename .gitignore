@@ -1,0 +1,16 @@
+# Dependencies
+/node_modules
+/backend/venv
+/backend/__pycache__
+
+# Next.js Build Artifacts
+/.next/
+/out/
+
+# Docker/Database Artifacts
+/dbdata/ # If you have a local folder for database volumes
+/docker-compose.override.yml
+
+# Environment Variables (CRITICAL: Do NOT share passwords/keys)
+.env
+.env.local

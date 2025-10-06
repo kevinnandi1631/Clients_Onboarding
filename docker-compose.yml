@@ -1,0 +1,127 @@
+services:
+  # ----------------------------------------------------------------
+  # 1. Django Backend Service (API)
+  # ----------------------------------------------------------------
+  backend:
+    # BUILD: Context is now relative to the root folder (Karibu)
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: actserv_backend
+    # Mount the backend code volume for development
+    volumes:
+      - ./backend:/app
+    # Ensure migrations run and then start the development server
+    # NOTE: You may need to create a simple 'docker-entrypoint.sh' 
+    # if you want a more robust startup sequence.
+    command: sh -c "python manage.py makemigrations && python manage.py migrate && python manage.py runserver 0.0.0.0:8001"
+    ports:
+      - "8001:8001"
+    env_file:
+      - ./.env
+    environment:
+      DB_NAME: ${DB_NAME}  # This references DB_NAME in your .env file
+      DB_USER: ${DB_USER}  # This references DB_USER in your .env file
+      DB_HOST: db
+      DB_PORT: 5432
+    
+    # Wait for the database healthcheck to pass before starting
+    depends_on:
+      db:
+        condition: service_healthy
+      # FIX: Added colon and condition to match the extended depends_on format
+      redis:
+        condition: service_started
+
+  # ----------------------------------------------------------------
+  # 2. React/Next.js Frontend Service (Client UI)
+  # ----------------------------------------------------------------
+  frontend:
+    # BUILD: Context is now relative to the root folder (Karibu)
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: actserv_frontend
+    command: npm run dev
+    ports:
+      - "3000:3000"
+    # CRITICAL FIX: Add anonymous volume for /app/node_modules to prevent 
+    # host files from overwriting container-installed dependencies.
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules # Anonymous volume to protect container dependencies
+    env_file:
+      - ./.env
+    depends_on:
+      # Wait for the backend to start so Next.js can connect to the API
+      backend:
+        condition: service_started
+
+  # ----------------------------------------------------------------
+  # 3. PostgreSQL Database Service
+  # ----------------------------------------------------------------
+  db:
+    image: postgres:16-alpine # Updated to use a modern and light image
+    container_name: actserv_db
+    # Environment variables pulled from .env file
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      # For debugging access, mapping internal 5432 to host 5433
+      - "5433:5432"
+    volumes:
+      # Persistent volume for database data
+      - postgres_data:/var/lib/postgresql/data/
+    # Healthcheck to ensure database is ready for backend connections
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------
+  # 4. Redis Service (Caching/Celery Broker)
+  # ----------------------------------------------------------------
+  redis:
+    image: redis:7-alpine # Updated for current practice
+    container_name: actserv_redis
+    # FIX: Changed host port from 6379 to 6380 to avoid host conflicts.
+    ports:
+      - "6380:6379"
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------
+  # 5. Celery Worker Service (Async Tasks)
+  # ----------------------------------------------------------------
+  celery_worker:
+    # BUILD: Uses the same image as the backend since it needs the Django code
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: actserv_celery_worker
+    # Command assuming your Django project is structured with the root module being 'backend'
+    command: celery -A backend worker -l info
+    volumes:
+      - ./backend:/app
+    environment:
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_HOST: db
+      DB_PORT: 5432
+    env_file:
+      - ./.env
+    # Wait for DB and Redis to be ready, and the backend code to be available
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      # FIX: Corrected the syntax for the backend dependency on line 113
+      backend:
+        condition: service_started
+
+# Define volumes
+volumes:
+  postgres_data:
