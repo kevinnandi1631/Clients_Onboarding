@@ -14,3 +14,6 @@
 # Environment Variables (CRITICAL: Do NOT share passwords/keys)
 .env
 .env.local
+
+# Node dependencies
+/node_modules
